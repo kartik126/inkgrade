@@ -22,11 +22,31 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
+// Tracks whether we've already kicked off the unauthorized-recovery flow.
+// Prevents a redirect storm if many in-flight requests 401 at once.
+let unauthorizedHandled = false;
+
 apiClient.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      window.location.href = "/login";
+  async (error) => {
+    if (error.response?.status === 401 && typeof window !== "undefined") {
+      const path = window.location.pathname;
+      const isStudent = path.startsWith("/student");
+      const loginPath = isStudent ? "/student/login" : "/login";
+      const onLogin = path.startsWith(loginPath);
+      if (!unauthorizedHandled && !onLogin) {
+        unauthorizedHandled = true;
+        // The cookie is httpOnly — only the server can clear it. Without this,
+        // middleware sees the stale cookie and bounces /login back to /dashboard.
+        try {
+          await apiClient.post(
+            isStudent ? "/api/auth/student-logout" : "/api/auth/logout",
+          );
+        } catch {
+          // ignore — best effort
+        }
+        window.location.href = loginPath;
+      }
     }
     return Promise.reject(error);
   }
@@ -220,6 +240,354 @@ export const studentsApi = {
       headers: { "Content-Type": "multipart/form-data" },
     });
   },
+};
+
+// ─── Grading review (Phase 7) ────────────────────────────────────────────────
+
+export interface CriterionBreakdown {
+  criterion: string;
+  points_awarded: number;
+  points_possible: number;
+  reason: string;
+}
+
+export interface RubricCriterionDetail {
+  id: string;
+  criterion_text: string;
+  points: number;
+  description: string | null;
+}
+
+export interface GradingResultDetail {
+  id: string;
+  submission_id: string;
+  question_id: string;
+  question_number: number;
+  question_text: string;
+  max_score: string;
+
+  rubric_criteria: RubricCriterionDetail[];
+
+  transcribed_text: string | null;
+  htr_confidence: string | null;
+  htr_engine_used: string | null;
+
+  score: string;
+  partial_credit_breakdown: CriterionBreakdown[];
+  ai_feedback: string;
+  ai_reasoning: string;
+  confidence: string;
+  flags: string[];
+  ai_provider: string;
+
+  is_overridden: boolean;
+  override_score: string | null;
+  override_reason: string | null;
+  override_by: string | null;
+
+  effective_score: string;
+  created_at: string;
+}
+
+export interface StudentFeedbackDetail {
+  strengths: string[];
+  areas_for_improvement: string[];
+  overall_comment: string;
+  suggested_topics: string[];
+}
+
+export interface SubmissionGradingResponse {
+  submission_id: string;
+  assignment_id: string;
+  assignment_title: string;
+  student_id: string;
+  student_name: string;
+  student_roll_number: string;
+  status: SubmissionStatus;
+  total_score: string | null;
+  total_marks: number;
+  submitted_at: string;
+  graded_at: string | null;
+  finalized_at: string | null;
+  page_image_paths: string[];
+  results: GradingResultDetail[];
+  student_feedback: StudentFeedbackDetail | null;
+}
+
+export interface OverrideDto {
+  override_score: number;
+  override_reason: string;
+}
+
+export interface OverrideResponse {
+  grading_result_id: string;
+  is_overridden: boolean;
+  override_score: string | null;
+  override_reason: string | null;
+  submission_total_score: string;
+}
+
+export interface FinalizeResponse {
+  submission_id: string;
+  status: SubmissionStatus;
+  finalized_at: string;
+  finalized_by: string;
+}
+
+export interface ReviewQueueItem {
+  submission_id: string;
+  student_id: string;
+  student_name: string;
+  student_roll_number: string;
+  status: SubmissionStatus;
+  total_score: string | null;
+  total_marks: number;
+  min_confidence: string | null;
+  flag_count: number;
+  submitted_at: string;
+  graded_at: string | null;
+}
+
+// ─── Analytics (Phase 8) ─────────────────────────────────────────────────────
+
+export type ActivityKind = "submitted" | "graded" | "review_needed" | "finalized";
+
+export interface ActivityItem {
+  submission_id: string;
+  student_name: string;
+  assignment_id: string;
+  assignment_title: string;
+  kind: ActivityKind;
+  total_score: string | null;
+  total_marks: number;
+  at: string;
+}
+
+export interface DashboardSummary {
+  active_assignments: number;
+  pending_review: number;
+  graded_this_week: number;
+  total_graded: number;
+  avg_turnaround_minutes: number | null;
+  recent_activity: ActivityItem[];
+}
+
+export interface ScoreStats {
+  average: number;
+  minimum: number;
+  maximum: number;
+  std_deviation: number;
+  median: number;
+  count: number;
+}
+
+export interface ScoreBin {
+  label: string;
+  lower_pct: number;
+  upper_pct: number;
+  count: number;
+}
+
+export interface QuestionStat {
+  question_id: string;
+  question_number: number;
+  question_text: string;
+  max_score: number;
+  average_score: number;
+  difficulty: number;
+  submission_count: number;
+}
+
+export interface StudentBelowThreshold {
+  student_id: string;
+  student_name: string;
+  student_roll_number: string;
+  submission_id: string;
+  total_score: string;
+  total_marks: number;
+}
+
+export interface AssignmentAnalytics {
+  assignment_id: string;
+  assignment_title: string;
+  total_marks: number;
+  total_submissions: number;
+  graded_count: number;
+  score_stats: ScoreStats | null;
+  score_distribution: ScoreBin[];
+  question_stats: QuestionStat[];
+  weakest_question_ids: string[];
+  students_below_threshold: StudentBelowThreshold[];
+  threshold_pct: number;
+}
+
+export interface StudentSubmissionPoint {
+  assignment_id: string;
+  assignment_title: string;
+  subject: string;
+  total_score: string | null;
+  total_marks: number;
+  score_pct: number | null;
+  status: SubmissionStatus;
+  graded_at: string | null;
+  submitted_at: string;
+}
+
+export interface StudentProgress {
+  student_id: string;
+  student_name: string;
+  student_roll_number: string;
+  class_name: string;
+  section: string;
+  submissions: StudentSubmissionPoint[];
+  average_score_pct: number | null;
+  strengths: string[];
+  areas_for_improvement: string[];
+}
+
+export const analyticsApi = {
+  dashboardSummary: () =>
+    apiClient.get<DashboardSummary>("/api/dashboard/summary"),
+  assignmentAnalytics: (assignmentId: string, thresholdPct?: number) =>
+    apiClient.get<AssignmentAnalytics>(`/api/assignments/${assignmentId}/analytics`, {
+      params: thresholdPct != null ? { threshold_pct: thresholdPct } : undefined,
+    }),
+  studentProgress: (studentId: string) =>
+    apiClient.get<StudentProgress>(`/api/students/${studentId}/progress`),
+};
+
+export const gradingApi = {
+  getSubmission: (submissionId: string) =>
+    apiClient.get<SubmissionGradingResponse>(`/api/submissions/${submissionId}/grading`),
+  override: (resultId: string, data: OverrideDto) =>
+    apiClient.post<OverrideResponse>(`/api/grading/${resultId}/override`, data),
+  finalize: (submissionId: string) =>
+    apiClient.post<FinalizeResponse>(`/api/submissions/${submissionId}/finalize`),
+  reviewQueue: (assignmentId: string) =>
+    apiClient.get<ReviewQueueItem[]>(`/api/assignments/${assignmentId}/review-queue`),
+};
+
+// ─── Student portal (Phase 9) ────────────────────────────────────────────────
+
+export interface StudentInfo {
+  id: string;
+  name: string;
+  roll_number: string;
+  class_name: string;
+  section: string;
+}
+
+export interface StudentLoginDto {
+  roll_number: string;
+  class_code: string;
+}
+
+export interface StudentTokenResponse {
+  access_token: string;
+  token_type: string;
+  student: StudentInfo;
+}
+
+export interface ClassCode {
+  id: string;
+  class_name: string;
+  section: string;
+  code: string;
+  created_at: string;
+}
+
+export interface StudentSubmissionListItem {
+  submission_id: string;
+  assignment_id: string;
+  assignment_title: string;
+  subject: string;
+  status: SubmissionStatus;
+  total_score: string | null;
+  total_marks: number;
+  submitted_at: string;
+  graded_at: string | null;
+}
+
+export interface StudentCriterionBreakdown {
+  criterion: string;
+  points_awarded: number;
+  points_possible: number;
+  reason: string;
+}
+
+export interface StudentQuestionResult {
+  grading_result_id: string;
+  question_number: number;
+  question_text: string;
+  max_score: string;
+  score: string;
+  feedback: string;
+  partial_credit: StudentCriterionBreakdown[];
+  is_overridden: boolean;
+  student_flag_open: boolean;
+}
+
+export interface StudentFeedbackBlock {
+  strengths: string[];
+  areas_for_improvement: string[];
+  overall_comment: string;
+  suggested_topics: string[];
+}
+
+export interface StudentSubmissionDetail {
+  submission_id: string;
+  assignment_id: string;
+  assignment_title: string;
+  subject: string;
+  status: SubmissionStatus;
+  total_score: string | null;
+  total_marks: number;
+  submitted_at: string;
+  graded_at: string | null;
+  finalized_at: string | null;
+  questions: StudentQuestionResult[];
+  feedback: StudentFeedbackBlock | null;
+}
+
+export interface StudentFlagRequest {
+  grading_result_id?: string;
+  reason: string;
+}
+
+export interface StudentFlagResponse {
+  id: string;
+  submission_id: string;
+  grading_result_id: string | null;
+  reason: string;
+  status: string;
+  created_at: string;
+}
+
+export const studentAuthApi = {
+  login: (data: StudentLoginDto) =>
+    apiClient.post<StudentTokenResponse>("/api/auth/student-login", data),
+  me: () => apiClient.get<StudentInfo>("/api/student/me"),
+  logout: () => apiClient.post("/api/auth/student-logout"),
+};
+
+export const studentPortalApi = {
+  listSubmissions: () =>
+    apiClient.get<StudentSubmissionListItem[]>("/api/student/submissions"),
+  getSubmission: (submissionId: string) =>
+    apiClient.get<StudentSubmissionDetail>(`/api/student/submissions/${submissionId}`),
+  flagSubmission: (submissionId: string, data: StudentFlagRequest) =>
+    apiClient.post<StudentFlagResponse>(
+      `/api/student/submissions/${submissionId}/flag`,
+      data,
+    ),
+};
+
+export const classCodesApi = {
+  list: () => apiClient.get<ClassCode[]>("/api/class-codes"),
+  upsert: (class_name: string, section: string) =>
+    apiClient.post<ClassCode>("/api/class-codes", { class_name, section }),
+  regenerate: (class_name: string, section: string) =>
+    apiClient.post<ClassCode>("/api/class-codes/regenerate", { class_name, section }),
 };
 
 export const assignmentsApi = {

@@ -5,13 +5,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, BookOpen, Users, ClipboardCheck } from "lucide-react";
+import { LayoutDashboard, BookOpen, Users, ClipboardCheck, KeyRound } from "lucide-react";
 
 const navItems = [
   { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
   { label: "Assignments", href: "/assignments", icon: BookOpen },
   { label: "Students", href: "/students", icon: Users },
   { label: "Review Queue", href: "/review", icon: ClipboardCheck },
+  { label: "Class Codes", href: "/class-codes", icon: KeyRound },
 ];
 
 export function Sidebar() {

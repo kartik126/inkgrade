@@ -22,7 +22,7 @@ AI grades against teacher-defined rubrics → Dashboard shows insights and analy
 - **File Storage:** Local filesystem for dev, S3-compatible (MinIO) for production
 - **Image Processing:** OpenCV + Pillow
 - **HTR (Handwriting Recognition):** Google Vision API (primary), TrOCR as fallback
-- **Grading AI:** Anthropic Claude API (`claude-sonnet-4-20250514`)
+- **Grading AI:** Google Gemini API (`gemini-2.0-flash`) via `google-generativeai`
 - **Math Verification:** SymPy for symbolic math validation
 - **Auth:** JWT-based auth with python-jose
 
@@ -197,32 +197,55 @@ Student
 
 ---
 
-## Claude API Grading Prompt Pattern
+## Gemini API Grading Prompt Pattern
 
-When calling the Claude API for grading, always use this structured pattern:
+When calling the Gemini API for grading, always use this structured pattern:
 
 ```python
 # In grader.py — always follow this pattern
-system_prompt = """You are an expert educational grader. Grade the student's answer
-against the provided rubric. Always return valid JSON only, no other text."""
+import google.generativeai as genai
 
-user_prompt = f"""
+model = genai.GenerativeModel("gemini-2.0-flash")
+
+prompt = f"""You are an expert educational grader. Grade the student's answer
+against the provided rubric. Return ONLY valid JSON, no markdown, no explanation.
+
 Question: {question_text}
 Rubric: {rubric_json}
 Student Answer (transcribed): {transcribed_answer}
 Max Score: {max_score}
 
-Return JSON:
+Return this exact JSON structure:
 {{
   "score": <number>,
   "max_score": <number>,
-  "partial_credit_breakdown": [{{ "criterion": "...", "points_awarded": 0, "points_possible": 0, "reason": "..." }}],
-  "feedback": "<student-facing feedback>",
+  "partial_credit_breakdown": [
+    {{ "criterion": "...", "points_awarded": 0, "points_possible": 0, "reason": "..." }}
+  ],
+  "feedback": "<student-facing feedback, encouraging tone>",
+  "reasoning": "<internal reasoning, teacher-visible>",
   "confidence": <0.0-1.0>,
   "flags": []
 }}
 """
+
+response = model.generate_content(
+    prompt,
+    generation_config=genai.GenerationConfig(
+        temperature=0,
+        response_mime_type="application/json",  # native JSON mode — no fences to strip
+    )
+)
+
+result = GradingOutput.model_validate_json(response.text)
 ```
+
+Key Gemini-specific rules:
+- Always set `response_mime_type="application/json"` — eliminates markdown fence stripping
+- Always set `temperature=0` for grading — determinism matters
+- Use `google.api_core.exceptions.GoogleAPIError` for error catching
+- Use `tenacity` for retry logic with exponential backoff
+- Never call Gemini API from a web request thread — only from Celery workers
 
 ---
 

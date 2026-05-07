@@ -1,4 +1,4 @@
-.PHONY: install dev backend frontend migrate
+.PHONY: install dev backend frontend migrate worker migration migrate-sql clean
 
 # First-time setup — install all dependencies
 install:
@@ -10,14 +10,29 @@ install:
 	@test -f .env || cp .env.example .env && echo "  Created .env from .env.example — fill in your keys"
 	@echo "✓ Done. Run 'make dev' to start."
 
-# Start backend + frontend together
+_KILL_DEV = pkill -9 -f "node_modules/.bin/next" 2>/dev/null; pkill -9 -f "uvicorn app.main:app" 2>/dev/null; pkill -9 -f "celery -A app.workers" 2>/dev/null; true
+
+# Start backend + frontend + Celery worker together.
+# Pre-flight kills any stale next/uvicorn/celery processes by name (more reliable than
+# killing by port, which misses parent processes that hold sockets open).
+# Trap fires on INT/TERM/EXIT so closing the terminal always cleans up.
+# Pre-flight Redis ping warns if the broker isn't reachable — the worker will boot but stay idle.
 dev:
 	@echo "→ Starting backend on http://localhost:8000"
 	@echo "→ Starting frontend on http://localhost:3000"
-	@trap 'kill 0' INT; \
+	@echo "→ Starting Celery worker (queue: pipeline)"
+	@redis-cli ping >/dev/null 2>&1 || echo "  ⚠ Redis not reachable on localhost:6379 — worker will be idle. Start it with: brew services start redis"
+	@$(_KILL_DEV)
+	@trap '$(_KILL_DEV); exit 0' INT TERM EXIT; \
 	  (cd backend && .venv/bin/uvicorn app.main:app --reload --port 8000) & \
 	  (cd frontend && npm run dev) & \
+	  (cd backend && .venv/bin/celery -A app.workers.celery_app:celery worker --loglevel=info -Q pipeline --concurrency=2) & \
 	  wait
+
+# Kill any stale next/uvicorn dev processes from a previous run
+clean:
+	@$(_KILL_DEV)
+	@echo "✓ Dev processes killed"
 
 # Run only the backend
 backend:

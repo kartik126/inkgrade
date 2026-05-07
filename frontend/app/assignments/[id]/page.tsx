@@ -9,7 +9,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ArrowLeft, Plus, Trash2, CheckCircle, ChevronDown, ChevronUp, Upload, UserPlus } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, CheckCircle, ChevronDown, ChevronUp, Upload, UserPlus, ClipboardCheck, ArrowRight, BarChart3 } from "lucide-react";
 import Link from "next/link";
 import { assignmentsApi, studentsApi, Question, AssignmentStatus, SubmissionListItem, SubmissionStatus } from "@/lib/api";
 
@@ -414,6 +414,8 @@ function SubmissionsSection({ assignmentId, totalMarks }: { assignmentId: string
   const qc = useQueryClient();
   const [addingFor, setAddingFor] = useState<string | null>(null); // student_id being added
   const [uploadingFor, setUploadingFor] = useState<string | null>(null); // submission_id for upload
+  const [pendingStudentId, setPendingStudentId] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
 
   const { data: students } = useQuery({
     queryKey: ["students"],
@@ -430,11 +432,21 @@ function SubmissionsSection({ assignmentId, totalMarks }: { assignmentId: string
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["submissions", assignmentId] });
       setAddingFor(null);
+      setPendingStudentId(null);
+      setCreateError(null);
+    },
+    onError: (err: unknown) => {
+      const msg =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
+        "Failed to add submission. Please try again.";
+      setCreateError(msg);
+      setPendingStudentId(null);
     },
   });
 
   const submittedStudentIds = new Set((submissions ?? []).map((s) => s.student_id));
   const eligibleStudents = (students?.items ?? []).filter((s) => !submittedStudentIds.has(s.id));
+  const reviewCount = (submissions ?? []).filter((s) => s.status === "review_needed").length;
 
   return (
     <div className="mt-8">
@@ -442,15 +454,32 @@ function SubmissionsSection({ assignmentId, totalMarks }: { assignmentId: string
         <p className="text-h3 uppercase tracking-[0.5px] font-semibold" style={{ color: "var(--text-secondary)" }}>
           Submissions ({submissions?.length ?? 0})
         </p>
-        {eligibleStudents.length > 0 && !addingFor && (
-          <button
-            onClick={() => setAddingFor("select")}
-            className="flex items-center gap-1.5 rounded-md px-3 text-small font-medium transition-all"
-            style={{ height: "30px", border: "0.5px solid var(--border-strong)", color: "var(--text-primary)" }}
-          >
-            <UserPlus size={12} /> Add submission
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {reviewCount > 0 && (
+            <Link
+              href={`/assignments/${assignmentId}/review`}
+              className="flex items-center gap-1.5 rounded-md px-3 text-small font-medium transition-all"
+              style={{
+                height: "30px",
+                background: "#FFF4E0",
+                color: "#9A5500",
+                border: "0.5px solid #FDDCAA",
+              }}
+            >
+              <ClipboardCheck size={12} />
+              {reviewCount} need review
+            </Link>
+          )}
+          {eligibleStudents.length > 0 && !addingFor && (
+            <button
+              onClick={() => setAddingFor("select")}
+              className="flex items-center gap-1.5 rounded-md px-3 text-small font-medium transition-all"
+              style={{ height: "30px", border: "0.5px solid var(--border-strong)", color: "var(--text-primary)" }}
+            >
+              <UserPlus size={12} /> Add submission
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Student picker */}
@@ -463,25 +492,63 @@ function SubmissionsSection({ assignmentId, totalMarks }: { assignmentId: string
             Select a student to add a submission:
           </p>
           <div className="flex flex-wrap gap-2">
-            {eligibleStudents.map((s) => (
-              <button
-                key={s.id}
-                onClick={() => createMutation.mutate(s.id)}
-                disabled={createMutation.isPending}
-                className="rounded-md px-3 text-small font-medium transition-all"
-                style={{
-                  height: "28px",
-                  border: "0.5px solid var(--border-strong)",
-                  color: "var(--text-primary)",
-                  background: "var(--bg-surface)",
-                }}
-              >
-                {s.name} <span style={{ color: "var(--text-muted)" }}>({s.roll_number})</span>
-              </button>
-            ))}
+            {eligibleStudents.map((s) => {
+              const isPending = pendingStudentId === s.id;
+              const isOtherPending = createMutation.isPending && !isPending;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    if (createMutation.isPending) return;
+                    setCreateError(null);
+                    setPendingStudentId(s.id);
+                    createMutation.mutate(s.id);
+                  }}
+                  disabled={isOtherPending}
+                  className="rounded-md px-3 text-small font-medium transition-all"
+                  style={{
+                    height: "28px",
+                    border: `0.5px solid ${isPending ? "#1B2A4A" : "var(--border-strong)"}`,
+                    color: isPending ? "#FFFFFF" : "var(--text-primary)",
+                    background: isPending ? "#1B2A4A" : "var(--bg-surface)",
+                    cursor: isOtherPending ? "not-allowed" : "pointer",
+                    opacity: isOtherPending ? 0.5 : 1,
+                  }}
+                  onMouseEnter={(e) => {
+                    if (!isPending && !isOtherPending) {
+                      (e.currentTarget as HTMLElement).style.background = "var(--bg-hover)";
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    if (!isPending && !isOtherPending) {
+                      (e.currentTarget as HTMLElement).style.background = "var(--bg-surface)";
+                    }
+                  }}
+                >
+                  {isPending ? "Adding…" : (
+                    <>
+                      {s.name}{" "}
+                      <span style={{ color: isPending ? "rgba(255,255,255,0.7)" : "var(--text-muted)" }}>
+                        ({s.roll_number})
+                      </span>
+                    </>
+                  )}
+                </button>
+              );
+            })}
           </div>
+          {createError && (
+            <p
+              className="mt-2 rounded-md px-3 py-2 text-small"
+              style={{ background: "#FEF2F2", color: "#8C1A1A", border: "0.5px solid #FDDEDE" }}
+            >
+              {createError}
+            </p>
+          )}
           <button
-            onClick={() => setAddingFor(null)}
+            type="button"
+            onClick={() => { setAddingFor(null); setCreateError(null); setPendingStudentId(null); }}
             className="mt-2 text-small"
             style={{ color: "var(--text-muted)" }}
           >
@@ -496,11 +563,11 @@ function SubmissionsSection({ assignmentId, totalMarks }: { assignmentId: string
         style={{ background: "var(--bg-surface)", border: "0.5px solid var(--border-default)" }}
       >
         <div
-          className="grid grid-cols-[1fr_100px_80px_80px_120px] px-3 py-2"
+          className="grid grid-cols-[1fr_100px_80px_80px_120px_28px] px-3 py-2"
           style={{ background: "var(--bg-subtle)", borderBottom: "0.5px solid var(--border-default)" }}
         >
-          {["Student", "Roll No.", "Pages", "Score", "Status"].map((col) => (
-            <span key={col} className="text-micro uppercase tracking-[0.4px]" style={{ color: "var(--text-muted)" }}>
+          {["Student", "Roll No.", "Pages", "Score", "Status", ""].map((col, idx) => (
+            <span key={`${col}-${idx}`} className="text-micro uppercase tracking-[0.4px]" style={{ color: "var(--text-muted)" }}>
               {col}
             </span>
           ))}
@@ -511,17 +578,22 @@ function SubmissionsSection({ assignmentId, totalMarks }: { assignmentId: string
             No submissions yet.
           </div>
         ) : (
-          submissions.map((sub: SubmissionListItem, i: number) => (
+          submissions.map((sub: SubmissionListItem, i: number) => {
+            const isReviewable = sub.status === "graded" || sub.status === "review_needed";
+            return (
             <div key={sub.id}>
               <div
-                className="grid grid-cols-[1fr_100px_80px_80px_120px] items-center px-3 cursor-pointer"
+                className="grid grid-cols-[1fr_100px_80px_80px_120px_28px] items-center px-3 cursor-pointer"
                 style={{
                   paddingTop: "7px",
                   paddingBottom: "7px",
                   borderTop: i > 0 ? "0.5px solid var(--border-default)" : undefined,
                   background: uploadingFor === sub.id ? "var(--bg-hover)" : undefined,
                 }}
-                onClick={() => setUploadingFor(uploadingFor === sub.id ? null : sub.id)}
+                onClick={() => {
+                  if (isReviewable) return; // handled by Link below
+                  setUploadingFor(uploadingFor === sub.id ? null : sub.id);
+                }}
               >
                 <span className="text-body font-medium" style={{ color: "var(--text-primary)" }}>
                   {sub.student_name}
@@ -536,6 +608,18 @@ function SubmissionsSection({ assignmentId, totalMarks }: { assignmentId: string
                   {sub.total_score !== null ? `${sub.total_score}/${totalMarks}` : "—"}
                 </span>
                 <SubStatusBadge status={sub.status} />
+                {isReviewable ? (
+                  <Link
+                    href={`/submissions/${sub.id}/review`}
+                    onClick={(e) => e.stopPropagation()}
+                    title="Open review"
+                    style={{ color: "var(--text-muted)" }}
+                  >
+                    <ArrowRight size={14} />
+                  </Link>
+                ) : (
+                  <span />
+                )}
               </div>
 
               {uploadingFor === sub.id && sub.status === "pending" && (
@@ -547,7 +631,8 @@ function SubmissionsSection({ assignmentId, totalMarks }: { assignmentId: string
                 </div>
               )}
             </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -635,7 +720,7 @@ export default function AssignmentDetailPage() {
           </p>
         </div>
 
-        {isDraft && (
+        {isDraft ? (
           <button
             onClick={() => { setPublishError(null); publishMutation.mutate(); }}
             disabled={publishMutation.isPending || !marksMatch || assignment.questions.length === 0}
@@ -650,6 +735,19 @@ export default function AssignmentDetailPage() {
             <CheckCircle size={14} />
             {publishMutation.isPending ? "Publishing…" : "Publish"}
           </button>
+        ) : (
+          <Link
+            href={`/assignments/${id}/analytics`}
+            className="flex items-center gap-2 rounded-md px-4 text-body font-medium transition-all shrink-0"
+            style={{
+              height: "36px",
+              border: "0.5px solid var(--border-strong)",
+              color: "var(--text-primary)",
+            }}
+          >
+            <BarChart3 size={14} />
+            View analytics
+          </Link>
         )}
       </div>
 

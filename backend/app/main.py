@@ -4,9 +4,22 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 
 from app.config import settings
-from app.routers import auth, assignments, students
+from app.rate_limit import limiter
+from app.routers import (
+    admin,
+    analytics,
+    assignments,
+    auth,
+    class_codes,
+    grading,
+    student_portal,
+    students,
+)
 
 logger = structlog.get_logger()
 
@@ -26,6 +39,12 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Rate limiting — slowapi attaches itself to the app state so the @limiter.limit
+# decorator can resolve the limiter from request.app.state.
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
@@ -37,6 +56,11 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(assignments.router)
 app.include_router(students.router)
+app.include_router(grading.router)
+app.include_router(analytics.router)
+app.include_router(class_codes.router)
+app.include_router(student_portal.router)
+app.include_router(admin.router)
 
 
 @app.get("/health")

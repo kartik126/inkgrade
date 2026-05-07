@@ -60,6 +60,10 @@ class Submission(Base):
         sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
     )
     graded_at: Mapped[sa.DateTime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    finalized_at: Mapped[sa.DateTime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    finalized_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id"), nullable=True
+    )
 
     student: Mapped["Student"] = relationship("Student", back_populates="submissions")
     pages: Mapped[list["SubmissionPage"]] = relationship(

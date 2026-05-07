@@ -40,11 +40,15 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     LOG_LEVEL: str = "INFO"
 
+    # Comma-separated list of origins, used in production. Ignored in dev.
+    # Example: CORS_ORIGINS_PROD="https://app.example.com,https://admin.example.com"
+    CORS_ORIGINS_PROD: str = ""
+
     @property
     def CORS_ORIGINS(self) -> List[str]:
         if self.APP_ENV == "development":
             return ["http://localhost:3000", "http://localhost:80", "http://localhost"]
-        return []
+        return [o.strip() for o in self.CORS_ORIGINS_PROD.split(",") if o.strip()]
 
 
 settings = Settings()

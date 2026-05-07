@@ -9,6 +9,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { Plus, Upload, Users, X } from "lucide-react";
+import Link from "next/link";
 import { studentsApi, Student } from "@/lib/api";
 
 // ── Add student form ──────────────────────────────────────────────────────────
@@ -327,9 +328,10 @@ export default function StudentsPage() {
         )}
 
         {data?.items.map((s: Student, i: number) => (
-          <div
+          <Link
             key={s.id}
-            className="grid grid-cols-[40px_1fr_120px_80px_80px] items-center px-3"
+            href={`/students/${s.id}`}
+            className="grid grid-cols-[40px_1fr_120px_80px_80px] items-center px-3 transition-all"
             style={{
               paddingTop: "7px",
               paddingBottom: "7px",
@@ -347,7 +349,7 @@ export default function StudentsPage() {
             <span className="text-body" style={{ color: "var(--text-secondary)" }}>{s.class_name}</span>
             <span className="text-body" style={{ color: "var(--text-secondary)" }}>{s.section}</span>
             <span className="font-mono text-small" style={{ color: "var(--text-muted)" }}>{s.roll_number}</span>
-          </div>
+          </Link>
         ))}
       </div>
     </div>

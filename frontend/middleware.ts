@@ -4,25 +4,46 @@
  */
 import { NextRequest, NextResponse } from "next/server";
 
-const PROTECTED = ["/dashboard", "/assignments", "/students", "/review"];
-const AUTH_ROUTES = ["/login", "/register"];
+const TEACHER_PROTECTED = ["/dashboard", "/assignments", "/students", "/review", "/class-codes"];
+const TEACHER_AUTH_ROUTES = ["/login", "/register"];
+
+const STUDENT_LOGIN = "/student/login";
+const STUDENT_PROTECTED_PREFIX = "/student";
 
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  const token = request.cookies.get("access_token")?.value;
+  const teacherToken = request.cookies.get("access_token")?.value;
+  const studentToken = request.cookies.get("student_access_token")?.value;
 
-  const isProtected = PROTECTED.some((p) => pathname.startsWith(p));
-  const isAuthRoute = AUTH_ROUTES.some((p) => pathname.startsWith(p));
+  // ── Student portal ──────────────────────────────────────────────────────
+  if (pathname.startsWith(STUDENT_PROTECTED_PREFIX)) {
+    const onStudentLogin = pathname.startsWith(STUDENT_LOGIN);
+    if (!onStudentLogin && !studentToken) {
+      const url = request.nextUrl.clone();
+      url.pathname = STUDENT_LOGIN;
+      url.searchParams.set("next", pathname);
+      return NextResponse.redirect(url);
+    }
+    if (onStudentLogin && studentToken) {
+      const url = request.nextUrl.clone();
+      url.pathname = "/student";
+      return NextResponse.redirect(url);
+    }
+    return NextResponse.next();
+  }
 
-  if (isProtected && !token) {
+  // ── Teacher app ─────────────────────────────────────────────────────────
+  const isProtected = TEACHER_PROTECTED.some((p) => pathname.startsWith(p));
+  const isAuthRoute = TEACHER_AUTH_ROUTES.some((p) => pathname.startsWith(p));
+
+  if (isProtected && !teacherToken) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", pathname);
     return NextResponse.redirect(url);
   }
 
-  // Already logged in — redirect away from login/register
-  if (isAuthRoute && token) {
+  if (isAuthRoute && teacherToken) {
     const url = request.nextUrl.clone();
     url.pathname = "/dashboard";
     return NextResponse.redirect(url);

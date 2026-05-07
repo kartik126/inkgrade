@@ -23,22 +23,50 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 def create_access_token(user_id: uuid.UUID) -> str:
-    """Create a signed JWT encoding the user ID."""
+    """Create a signed JWT encoding the teacher/admin user ID."""
     expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     return jwt.encode(
-        {"sub": str(user_id), "exp": expire},
+        {"sub": str(user_id), "type": "user", "exp": expire},
+        settings.JWT_SECRET_KEY,
+        algorithm=settings.JWT_ALGORITHM,
+    )
+
+
+def create_student_access_token(student_id: uuid.UUID) -> str:
+    """Create a signed JWT encoding a student ID (separate audience from teachers)."""
+    expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    return jwt.encode(
+        {"sub": str(student_id), "type": "student", "exp": expire},
         settings.JWT_SECRET_KEY,
         algorithm=settings.JWT_ALGORITHM,
     )
 
 
 def decode_access_token(token: str) -> Optional[str]:
-    """Decode a JWT and return the user ID (sub), or None if invalid."""
+    """Decode a teacher/admin JWT and return the user ID (sub), or None if invalid.
+
+    Rejects student-typed tokens — they should not pass teacher auth.
+    """
     try:
         payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
-        return payload.get("sub")
     except JWTError:
         return None
+    # Legacy tokens (no "type" claim) were issued for teachers; accept those.
+    token_type = payload.get("type", "user")
+    if token_type != "user":
+        return None
+    return payload.get("sub")
+
+
+def decode_student_access_token(token: str) -> Optional[str]:
+    """Decode a student JWT and return the student ID, or None if invalid."""
+    try:
+        payload = jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+    except JWTError:
+        return None
+    if payload.get("type") != "student":
+        return None
+    return payload.get("sub")
 
 
 async def get_user_by_id(db: AsyncSession, user_id: uuid.UUID) -> Optional[User]:

@@ -175,78 +175,131 @@
 *Goal: Transcribed text extracted from preprocessed images with confidence scores.*
 
 ### 5.1 HTR Result Model
-- [ ] `HTRResult` model: `id`, `page_id`, `question_id`, `transcribed_text`, `confidence_score`, `htr_engine_used`, `raw_response_json`, `created_at`
-- [ ] Alembic migration
+- [x] `HTRResult` model: `id`, `page_id`, `question_id`, `transcribed_text`, `confidence_score`, `htr_engine_used`, `raw_response_json`, `created_at` ✅
+- [x] Alembic migration ✅
 
 ### 5.2 HTR Module
 *File: `backend/app/pipeline/htr.py`*
-- [ ] `GoogleVisionHTR` class:
+- [x] `GoogleVisionHTR` class: ✅
   - `transcribe(image_path, zones[])` → list of `{zone_id, text, confidence, bounding_boxes}`
   - Uses Google Vision API `DOCUMENT_TEXT_DETECTION`
   - Handles API errors with retry (exponential backoff, max 3 attempts)
-- [ ] `HTRRouter` class:
+- [x] `HTRRouter` class: ✅
   - Accepts transcription request
   - If Google Vision fails or returns confidence < 0.5, fall back to TrOCR
   - Returns unified result regardless of which engine ran
-- [ ] Confidence scoring: combine Google Vision word-level confidence into zone-level score
-- [ ] Unit tests: mock Google Vision API, test confidence calculation, test fallback logic
+- [x] Confidence scoring: combine Google Vision word-level confidence into zone-level score ✅
+- [x] Unit tests: mock Google Vision API, test confidence calculation, test fallback logic ✅
 
 ### 5.3 HTR Celery Task
-- [ ] `run_htr_on_page(page_id)` Celery task:
+- [x] `run_htr_on_page(page_id)` Celery task: ✅
   1. Load processed image + page zones from DB
   2. Run `HTRRouter.transcribe()`
   3. Save `HTRResult` records per question zone
   4. If any zone confidence < 0.7: mark submission as `review_needed`
   5. If all zones >= 0.7: trigger next task: grading
   6. Update submission page status
-- [ ] Verify: after preprocessing, HTR auto-runs → text extracted → stored in DB
+- [x] Verify: after preprocessing, HTR auto-runs → text extracted → stored in DB ✅
 
 ---
 
 ## Phase 6 — AI Grading Engine
-*Goal: Transcribed answers graded against rubric by Claude API. Core value delivered.*
+*Goal: Transcribed answers graded against rubric by Gemini API. Core value delivered.*
+
+> **AI Provider:** Google Gemini API (`gemini-2.0-flash`)
+> Install: `pip install google-generativeai`
+> Auth: `GEMINI_API_KEY` environment variable via `google.generativeai.configure(api_key=...)`
 
 ### 6.1 Grading Result Model
-- [ ] `GradingResult` model: `id`, `submission_id`, `question_id`, `htr_result_id`, `score`, `max_score`, `partial_credit_json`, `ai_feedback`, `ai_reasoning`, `confidence`, `is_overridden`, `override_score`, `override_reason`, `override_by`, `created_at`
-- [ ] Alembic migration
+- [x] `GradingResult` model: `id`, `submission_id`, `question_id`, `htr_result_id`, `score`, `max_score`, `partial_credit_json`, `ai_feedback`, `ai_reasoning`, `confidence`, `is_overridden`, `override_score`, `override_reason`, `override_by`, `created_at` ✅
+- [x] Add `ai_provider` field (string, default `"gemini"`) — future-proofs for multi-provider support ✅
+- [x] Alembic migration ✅ (`0005_create_grading_tables.py` — also creates `student_feedback` table)
 
 ### 6.2 Grader Module
 *File: `backend/app/pipeline/grader.py`*
-- [ ] `build_grading_prompt(question, rubric_criteria, transcribed_answer)` → returns system + user prompt strings
-- [ ] `GradingResult` dataclass for structured output parsing
-- [ ] `ClaudeGrader` class:
-  - `grade_answer(question, rubric, transcribed_text)` → `GradingResult`
-  - Calls Claude API (`claude-sonnet-4-20250514`) with structured JSON output
-  - Parses and validates JSON response (Pydantic model)
-  - Handles API errors + malformed JSON with retry
-  - Returns confidence score from Claude's self-assessment in the response
-- [ ] `MathVerifier` class (for STEM subjects):
-  - Detect if answer contains mathematical expressions
-  - Use SymPy to verify mathematical correctness independently
-  - Inject verification result into grading context
-- [ ] Unit tests: mock Claude API responses, test JSON parsing, test math verification
+- [x] `build_grading_prompt(question, rubric_criteria, transcribed_answer)` → returns prompt string ✅
+  - Gemini uses a single combined prompt (no separate system prompt in `generate_content`)
+  - Embed grading instructions, rubric, and answer all in one prompt
+  - Explicitly instruct the model to return **only valid JSON, no markdown fences**
+- [x] `GradingOutput` Pydantic model for structured output validation: ✅
+  ```python
+  class GradingOutput(BaseModel):
+      score: float
+      max_score: float
+      partial_credit_breakdown: list[CriterionResult]
+      feedback: str           # student-facing
+      reasoning: str          # internal, teacher-visible
+      confidence: float       # 0.0–1.0, model's self-assessed certainty
+      flags: list[str]        # e.g. ["illegible_section", "off_topic"]
+  ```
+- [x] `GeminiGrader` class: ✅
+  - `__init__`: configure `google.generativeai` with `GEMINI_API_KEY`, init `GenerativeModel("gemini-2.0-flash")`
+  - `grade_answer(question, rubric, transcribed_text)` → `GradingOutput`
+  - Call `model.generate_content(prompt)` with `generation_config={"temperature": 0, "response_mime_type": "application/json"}`
+  - Use `response_mime_type: "application/json"` in generation config — Gemini native JSON mode, no fences to strip
+  - Parse `response.text` → validate with `GradingOutput` Pydantic model
+  - On `google.api_core.exceptions.GoogleAPIError`: retry with exponential backoff (max 3 attempts, `tenacity`)
+  - On JSON parse failure: log raw `response.text`, retry once with stricter prompt, then mark as `review_needed`
+- [x] `MathVerifier` class (for STEM subjects): ✅
+  - `is_math_answer(text)` → bool: detect LaTeX, equations, or numeric expressions via regex
+  - `verify(transcribed_text, expected_approach)` → `{is_correct: bool, notes: str}` using SymPy
+  - `inject_verification(prompt, verification_result)` → enriched prompt string
+  - Unit tests: pure math answer, text answer, mixed answer detection
+- [x] Unit tests for `GeminiGrader`: ✅
+  - Mock `google.generativeai.GenerativeModel.generate_content`
+  - Test valid JSON response → correct `GradingOutput`
+  - Test malformed JSON → retry → `review_needed` fallback
+  - Test `GoogleAPIError` → exponential backoff → raises after 3 attempts
+  - Test math subject → `MathVerifier` called before grading
+  - Test confidence < 0.7 → `flags` contains `"low_confidence"`
 
 ### 6.3 Feedback Module
 *File: `backend/app/pipeline/feedback.py`*
-- [ ] `generate_student_feedback(submission_results[])` → overall feedback summary
-  - Calls Claude API with all question results
-  - Returns: strengths, areas for improvement, overall comment
-- [ ] `generate_class_insights(assignment_id)` → class-level analytics narrative
-  - Which questions had lowest average scores
-  - Common error patterns across students
+- [x] `GeminiFeedbackGenerator` class using `gemini-2.0-flash` ✅
+- [x] `generate_student_feedback(submission_results[])` → `StudentFeedback` ✅
+  - Build a single prompt with all question scores + AI reasoning
+  - Use `response_mime_type: "application/json"` in generation config
+  - Returns structured `StudentFeedback`:
+    ```python
+    class StudentFeedback(BaseModel):
+        strengths: list[str]         # max 3 bullet points
+        areas_for_improvement: list[str]  # max 3 bullet points
+        overall_comment: str         # 2–3 sentences, encouraging tone
+        suggested_topics: list[str]  # topics to revise
+    ```
+- [x] `generate_class_insights(assignment_id)` → `ClassInsights` ✅
+  - Aggregate all `GradingResult` records for the assignment
+  - Pass per-question averages + common `flags` to Gemini
+  - Returns:
+    ```python
+    class ClassInsights(BaseModel):
+        weakest_questions: list[str]     # question IDs with low avg
+        common_errors: list[str]         # patterns seen across students
+        teaching_gaps: list[str]         # topics needing re-teaching
+        class_summary: str               # teacher-facing paragraph
+    ```
+- [x] Unit tests: mock Gemini response, test feedback structure validation ✅
 
 ### 6.4 Grading Celery Task
-- [ ] `grade_submission(submission_id)` Celery task:
-  1. Load all HTR results for submission
-  2. Load assignment questions + rubric
-  3. Grade each question via `ClaudeGrader`
-  4. If subject is math/science, run `MathVerifier` first
-  5. Save all `GradingResult` records
-  6. Calculate total score (sum of question scores)
-  7. Generate student feedback summary
-  8. Update submission status → `graded`
-  9. Send SSE notification to teacher
-- [ ] End-to-end verify: upload image → preprocess → HTR → grade → DB has results
+- [x] `grade_submission(submission_id)` Celery task (`bind=True`, `max_retries=3`): ✅
+  1. Load all `HTRResult` records for submission from DB
+  2. Load assignment questions + `RubricCriterion` records
+  3. For each question:
+     a. If subject is `math` or `science` → run `MathVerifier.verify()` first
+     b. Inject verification result into prompt via `inject_verification()`
+     c. Call `GeminiGrader.grade_answer()`
+     d. If returned `confidence < 0.7` → add `"low_confidence"` to flags
+  4. Save all `GradingResult` records to DB (bulk insert)
+  5. Calculate `total_score` = sum of `GradingResult.score` across questions
+  6. Call `GeminiFeedbackGenerator.generate_student_feedback()` with all results
+  7. Save `StudentFeedback` to DB (attach to `Submission`)
+  8. Update `Submission.status`:
+     - Any `review_needed` flag → status = `review_needed`
+     - All clean → status = `graded`
+  9. Update `Submission.total_score` and `Submission.graded_at = now()`
+  10. Publish SSE event `{submission_id, status, total_score}` to teacher channel
+- [x] Task retry: `autoretry_for=(Exception,)`, `countdown=2**self.request.retries` ✅ (`retry_backoff=True`)
+- [ ] End-to-end verify: upload image → preprocess → HTR → grade → DB has `GradingResult` rows with Gemini responses *(needs live run with real `.env` keys)*
 
 ---
 
@@ -254,21 +307,21 @@
 *Goal: Teachers can review AI grades, override them, and finalize submissions.*
 
 ### 7.1 Backend — Review API
-- [ ] `GET /api/submissions/{id}/grading` — full grading breakdown per question
-- [ ] `POST /api/grading/{result_id}/override` — teacher overrides a score
+- [x] `GET /api/submissions/{id}/grading` — full grading breakdown per question ✅
+- [x] `POST /api/grading/{result_id}/override` — teacher overrides a score ✅
   - Body: `{override_score, override_reason}`
   - Logs override to `GradingResult.is_overridden`, `override_score`, `override_reason`, `override_by`
   - Recalculates submission total score
-- [ ] `POST /api/submissions/{id}/finalize` — mark submission as reviewed+finalized
-- [ ] `GET /api/assignments/{id}/review-queue` — list submissions needing review (status=review_needed)
+- [x] `POST /api/submissions/{id}/finalize` — mark submission as reviewed+finalized ✅ (sets `finalized_at`/`finalized_by`, transitions `review_needed` → `graded`)
+- [x] `GET /api/assignments/{id}/review-queue` — list submissions needing review (status=review_needed) ✅ (sorted by lowest AI confidence first)
 
 ### 7.2 Frontend — Grading Review UI
-- [ ] Submission review page: side-by-side original image + transcribed text + AI grade
-- [ ] Per-question grade card showing: score, rubric criteria breakdown, AI feedback
-- [ ] Override UI — click score to edit, add reason, confirm override (highlighted in different color)
-- [ ] Review queue page — list of flagged submissions sorted by confidence score
-- [ ] Finalize button with confirmation
-- [ ] "Time saved" counter on dashboard (estimate based on avg manual grading time)
+- [x] Submission review page: side-by-side original image + transcribed text + AI grade ✅ (`/submissions/[id]/review`)
+- [x] Per-question grade card showing: score, rubric criteria breakdown, AI feedback ✅
+- [x] Override UI — click score to edit, add reason, confirm override (highlighted in different color) ✅ (uses theme override color tokens)
+- [x] Review queue page — list of flagged submissions sorted by confidence score ✅ (`/review` global + `/assignments/[id]/review` per-assignment)
+- [x] Finalize button with confirmation ✅
+- [x] "Time saved" counter on dashboard (estimate based on avg manual grading time) ✅
 
 ---
 
@@ -276,29 +329,29 @@
 *Goal: Teacher gets actionable class insights, not just individual grades.*
 
 ### 8.1 Backend — Analytics API
-- [ ] `GET /api/assignments/{id}/analytics` returns:
+- [x] `GET /api/assignments/{id}/analytics` returns: ✅
   - Average score, min, max, std deviation
-  - Score distribution (histogram data)
-  - Per-question average score + difficulty rating
-  - Questions with lowest average (teaching gap indicators)
-  - Students below passing threshold
-- [ ] `GET /api/students/{id}/progress` — student's score trend across assignments
-- [ ] `GET /api/dashboard/summary` — teacher's overall stats (total graded, pending, avg turnaround)
+  - Score distribution (10-bin histogram, %-of-total)
+  - Per-question average score + difficulty (1 − avg/max)
+  - Top-3 weakest questions (highest difficulty)
+  - Students below passing threshold (configurable via `?threshold_pct=`, default 40)
+- [x] `GET /api/students/{id}/progress` — student's score trend across assignments ✅ (also returns aggregated strengths/weaknesses from `StudentFeedback`)
+- [x] `GET /api/dashboard/summary` — teacher's overall stats ✅ (active_assignments, pending_review, graded_this_week, total_graded, avg_turnaround_minutes, recent_activity[10])
 
 ### 8.2 Frontend — Dashboard
-- [ ] Main dashboard page with:
-  - Stats cards: assignments active, pending review, graded this week
-  - Recent activity feed
-  - Quick action buttons
-- [ ] Assignment analytics page:
+- [x] Main dashboard page with: ✅ (`app/dashboard/page.tsx`)
+  - Stats cards: time saved, graded this week, pending review, active assignments
+  - Recent activity feed (linked to relevant submission/assignment)
+  - Quick action buttons (Review queue, Assignments)
+- [x] Assignment analytics page: ✅ (`app/assignments/[id]/analytics/page.tsx`)
   - Score distribution bar chart (Recharts)
-  - Per-question performance heatmap
+  - Per-question performance heatmap (difficulty bands + score bar)
   - Students needing attention (below threshold) list
-  - Exportable results (CSV download)
-- [ ] Student profile page:
+  - Exportable results (CSV download — client-side)
+- [x] Student profile page: ✅ (`app/students/[id]/page.tsx`)
   - Score history line chart across assignments
   - Strengths / weak areas summary (from AI feedback)
-- [ ] Verify: analytics show correct aggregated data
+- [ ] Verify: analytics show correct aggregated data *(needs live data — graded submissions to validate aggregations)*
 
 ---
 
@@ -306,21 +359,26 @@
 *Goal: Students can log in and see their own grades and feedback.*
 
 ### 9.1 Student Auth
-- [ ] Add `student` role to User model
-- [ ] `POST /api/auth/student-login` — students log in with roll number + class code
-- [ ] Student-scoped auth middleware (can only see own submissions)
+- [x] Class-code login model: `class_codes` table — one shared code per (teacher, class, section); auto-generated by teacher via `/api/class-codes` ✅
+- [x] `POST /api/auth/student-login` — students log in with roll number + class code; sets `student_access_token` cookie (separate from teacher cookie) ✅
+- [x] `POST /api/auth/student-logout` ✅
+- [x] Student-scoped `get_current_student` dependency (rejects teacher-typed JWTs) ✅
+- [x] Teacher endpoints: `GET /api/class-codes`, `POST /api/class-codes`, `POST /api/class-codes/regenerate` ✅
+- [x] Alembic migration `0007_create_student_portal.py` (class_codes + submission_flags) ✅
 
 ### 9.2 Backend — Student API
-- [ ] `GET /api/student/submissions` — student's own submissions
-- [ ] `GET /api/student/submissions/{id}` — grade breakdown + feedback
-- [ ] `POST /api/student/submissions/{id}/flag` — flag a grade for teacher review (with reason)
+- [x] `GET /api/student/me` — current student profile ✅
+- [x] `GET /api/student/submissions` — student's own submissions, newest first ✅
+- [x] `GET /api/student/submissions/{id}` — grade breakdown + feedback (effective score, hides ai_reasoning) ✅
+- [x] `POST /api/student/submissions/{id}/flag` — flag a grade for teacher review (per `grading_result_id` or whole submission); bumps submission to `review_needed` ✅
 
 ### 9.3 Frontend — Student Portal
-- [ ] Separate login page for students (`/student/login`)
-- [ ] Student dashboard: list of graded assignments
-- [ ] Grade detail page: score per question, AI feedback, areas for improvement
-- [ ] Flag for review UI — select question, add comment, submit
-- [ ] Mobile-first design (students likely on phone)
+- [x] Separate login page for students (`/student/login`) — roll number + class code ✅
+- [x] Mobile-first shell with student-scoped middleware + Zustand store ✅
+- [x] Student dashboard (`/student`): submission cards with status badges + score ✅
+- [x] Grade detail page (`/student/submissions/[id]`): per-question score, partial-credit breakdown, overall feedback (strengths / areas / topics) ✅
+- [x] Flag-for-review sheet — per-question dialog, reason textarea, optimistic state ("Flag pending" badge) ✅
+- [x] Teacher-side `/class-codes` page to generate, copy, and rotate codes ✅
 
 ---
 
@@ -385,7 +443,7 @@ Phase 0 (Infra)
 - [ ] Node.js 20+ installed
 - [ ] Docker Desktop running
 - [ ] `.env` created from `.env.example` with real keys filled in:
-  - [ ] `ANTHROPIC_API_KEY`
+  - [ ] `GEMINI_API_KEY`
   - [ ] `GOOGLE_VISION_API_KEY`
   - [ ] `JWT_SECRET_KEY` (generate with `openssl rand -hex 32`)
 - [ ] Ports free: 3000 (frontend), 8000 (backend), 5432 (postgres), 6379 (redis), 9000 (minio)

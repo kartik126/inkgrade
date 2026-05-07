@@ -181,7 +181,7 @@ async def upload_page(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied")
 
     content = await file.read()
-    validate_upload(file.filename or "upload", len(content))
+    validate_upload(file.filename or "upload", len(content), content=content)
 
     page_number = len(submission.pages) + 1
     storage_key, abs_path = save_upload(content, file.filename or "upload", submission.id, page_number)
