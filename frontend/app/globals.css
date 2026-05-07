@@ -1,0 +1,38 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-page:        #F5F7FA;
+  --bg-surface:     #FFFFFF;
+  --bg-subtle:      #F8F9FB;
+  --bg-hover:       #F3F5F8;
+  --border-default: #EEF1F5;
+  --border-strong:  #DDE2EA;
+  --border-focus:   #1B3A6B;
+  --text-primary:   #1A2332;
+  --text-secondary: #4A5568;
+  --text-muted:     #9AA5B4;
+  --text-disabled:  #C5CDD6;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  background: var(--bg-page);
+  font-family: 'Inter', 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 14px;
+  color: var(--text-secondary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
